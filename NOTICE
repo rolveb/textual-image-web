@@ -1,0 +1,49 @@
+THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
+
+This project uses third-party libraries and components. The following copyright notices and license terms apply:
+
+================================================================================
+textual-image
+================================================================================
+Copyright (c) Simon Hayessen <simon@lnqs.io>
+Licensed under GNU Lesser General Public License v3.0 (LGPL-3.0)
+Repository: https://github.com/lnqs/textual-image
+
+This software uses textual-image as a library dependency for image rendering
+functionality in terminal applications. The LGPL-3.0 license allows usage as
+a library dependency without affecting the license of this project.
+
+IMPORTANT NOTE: This package can be voided of GPL restrictions if the upstream
+textual-image package author (Simon Hayessen) agrees to void or change their
+LGPL-3.0 license. If such an agreement is reached, this entire project could
+be released under a more permissive license (such as MIT) without any GPL
+restrictions.
+
+Full LGPL-3.0 license text: https://www.gnu.org/licenses/lgpl-3.0.txt
+
+================================================================================
+Textual
+================================================================================
+Copyright (c) 2021-2024 Will McGugan
+Licensed under MIT License
+Repository: https://github.com/Textualize/textual
+
+================================================================================
+Rich
+================================================================================
+Copyright (c) 2020-2024 Will McGugan
+Licensed under MIT License
+Repository: https://github.com/Textualize/rich
+
+================================================================================
+Pillow (Python Imaging Library)
+================================================================================
+Copyright (c) 1997-2011 by Secret Labs AB
+Copyright (c) 1995-2011 by Fredrik Lundh and contributors
+Licensed under MIT-CMU License (Historical Python Imaging Library License)
+Repository: https://github.com/python-pillow/Pillow
+
+================================================================================
+
+For the full license texts of all dependencies, please refer to their respective
+repositories or the licenses included with their distributions.
