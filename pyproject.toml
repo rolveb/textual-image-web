@@ -63,6 +63,9 @@ docs = [
     "mkdocs-material>=9.0.0",
     "mkdocstrings[python]>=0.24.0",
 ]
+web = [
+    "textual-web>=0.8.0",
+]
 
 [project.urls]
 Homepage = "https://github.com/rolveb/textual-image-web"
