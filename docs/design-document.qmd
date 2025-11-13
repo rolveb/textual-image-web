@@ -1,647 +1,253 @@
 ---
-title: "Enhanced Image Rendering for Textual TUI Framework"
-subtitle: "Multi-Backend Image Support for Terminal and Web Modes"
+title: "textual-image-web: Web Image Rendering for Textual"
+subtitle: "Efficient image display in Textual web mode"
 author: "Rolv Erlend Bredesen (@rolveb)"
 date: today
-categories: [textual, python, tui, web, open-source]
+categories: [textual, python, tui, web, uvloop]
 format:
   html:
     code-fold: false
-    code-tools: true
     toc: true
-    toc-depth: 3
     theme: cosmo
     embed-resources: true
   gfm:
     toc: true
-    toc-depth: 3
 engine: jupyter
 jupyter: python3
 ---
 
-# Textual Image Rendering Enhancement
+# textual-image-web
 
-A comprehensive solution for displaying images in Textual applications across terminal and web deployment modes.
+Web-based image rendering for [Textual](https://github.com/Textualize/textual) applications.
 
-## 🎯 Project Goals
+## Project Status
 
-- **Universal Image Support**: Display images in any Textual app regardless of deployment target
-- **Smart Auto-Detection**: Automatically choose the best rendering method for the environment
-- **Web Mode Enhancement**: Extend Textual's web mode with full image support
-- **Developer-Friendly API**: Simple, consistent interface for image display
+**Current Version**: 0.1.0
+**Status**: Alpha - Core functionality implemented and tested
+**Python Support**: 3.8+ (tested on 3.11, ready for 3.13)
 
-## 🚀 Key Features
+### ✓ Completed
+- Terminal capability detection
+- Web-based image rendering via base64 data URIs
+- FastAPI embeddable server
+- uvloop integration (1.7-1.9x performance improvement)
+- Comprehensive test suite (16 tests passing)
 
-### Multi-Backend Rendering System
-- **Sixel Protocol**: High-quality images in supporting terminals
-- **Kitty Graphics**: Native support for Kitty terminal
-- **iTerm2 Inline**: Seamless images in iTerm2
-- **ASCII Art Fallback**: Works everywhere with chafa/jp2a
-- **Web Mode Images**: Full image support via base64 data URIs
-
-### Smart Capability Detection
-```python
-# Automatically detects terminal capabilities
-config = detect_terminal_capabilities()
-print(f"Sixel support: {config.supports_sixel}")
-print(f"Kitty graphics: {config.supports_kitty}")  
-print(f"iTerm2 inline: {config.supports_iterm2}")
-```
-
-### Universal Image Conversion
-Handles diverse input formats seamlessly:
-- PIL Images (PNG, JPEG, GIF, etc.)
-- Matplotlib figures
-- NumPy arrays (2D grayscale, 3D RGB/RGBA)
-- File paths to image files
-- Base64 encoded images
-
-## 📦 Installation
-
-```bash
-# Core dependencies
-pip install textual pillow numpy
-
-# Optional for enhanced features
-pip install matplotlib textual-image chafa img2sixel
-
-# Development version
-git clone https://github.com/rolveb/textual-image-rendering
-cd textual-image-rendering
-pip install -e .
-```
-
-## 🎮 Quick Start
-
-### Basic Usage
-
-```python
-from textual.app import App, ComposeResult
-from textual_image_rendering import ImageWidget
-import matplotlib.pyplot as plt
-
-class MyApp(App):
-    def compose(self) -> ComposeResult:
-        # Create a matplotlib plot
-        fig, ax = plt.subplots()
-        ax.plot([1, 2, 3, 4], [1, 4, 2, 3])
-        
-        # Display in textual app - automatically adapts to environment
-        yield ImageWidget(fig, max_width=800)
-
-# Run in terminal
-MyApp().run()
-
-# Or launch web mode with image support
-MyApp().run(web_mode=True, port=8000)
-```
-
-### Command Line Interface
-
-```bash
-# Auto-detect best rendering
-python -m textual_image_rendering image.png
-
-# Force specific rendering
-python -m textual_image_rendering plot.png --backend=sixel
-python -m textual_image_rendering data.png --backend=web --port=8080
-
-# Debug capabilities
-python -m textual_image_rendering --debug image.png
-```
-
-## 🏗️ Architecture
+## Architecture
 
 ### Core Components
 
-```mermaid
-graph TD
-    A[Image Data] --> B[Universal Converter]
-    B --> C[Capability Detector]
-    C --> D{Rendering Mode}
-    
-    D --> E[Terminal Mode]
-    D --> F[Web Mode]
-    
-    E --> G[Sixel Renderer]
-    E --> H[Kitty Graphics]
-    E --> I[iTerm2 Inline]
-    E --> J[ASCII Art]
-    
-    F --> K[Base64 Data URI]
-    F --> L[Interactive Controls]
-    F --> M[Zoom/Pan Features]
+```python
+textual-image-web/
+├── detection.py      # Terminal capability detection
+├── conversion.py     # Image format conversion (PIL, numpy)
+├── widget.py         # WebImageWidget for Textual
+├── web_server.py     # FastAPI server with uvloop support
+└── quarto_viewer.py  # Quarto document viewer
 ```
 
-### Image Widget Implementation
+### Key Features
+
+**1. Terminal Detection**
+```python
+from textual_image_web import detect_terminal_capabilities
+
+caps = detect_terminal_capabilities()
+# Returns: TerminalCapabilities(terminal_type, supports_graphics, best_protocol)
+```
+
+**2. Image Widget**
+```python
+from textual_image_web import WebImageWidget
+
+widget = WebImageWidget(
+    source="image.png",  # PIL Image, path, or numpy array
+    max_width=800,
+    max_height=600
+)
+```
+
+**3. FastAPI Server**
+```python
+from textual_image_web.web_server import create_image_viewer_app
+
+app = create_image_viewer_app()
+# Provides: GET /, POST /upload, GET /health
+```
+
+## Performance
+
+### uvloop Integration
+
+The web server uses **uvicorn with uvloop** for improved async performance:
+
+- **Event loop**: uvloop 0.22.1 (Python 3.13 ready)
+- **Performance gain**: 1.7-1.9x faster than standard asyncio
+- **Usage**: Automatic when uvloop is installed
 
 ```python
-class ImageWidget(Widget):
-    """Universal image widget for Textual applications"""
-    
-    DEFAULT_CSS = """
-    ImageWidget {
-        width: auto;
-        height: auto;
-        background: black;
-        padding: 1;
-    }
-    """
-    
-    def __init__(self, 
-                 image_data: Any, 
-                 backend: str = "auto",
-                 max_width: int = 800,
-                 max_height: int = 600):
-        super().__init__()
-        self.image_data = image_data
-        self.backend = backend
-        self.max_width = max_width
-        self.max_height = max_height
-        
-        # Convert to PIL for processing
-        self.pil_image = self._convert_to_pil(image_data)
-        
-    def compose(self) -> ComposeResult:
-        if self.pil_image:
-            if self._is_web_mode():
-                yield Static(f"[Web Image: {self._get_info()}]", classes="web-image")
-            else:
-                yield self._render_terminal()
-        else:
-            yield Static("No image data", classes="error")
+# Server automatically uses uvloop if available
+uvicorn.run(app, loop="uvloop")
 ```
 
-### Web Mode Enhancement
+### Benchmarks
 
-The system monkey-patches Textual's web mode to inject image support:
+**uvloop vs asyncio** (10,000 async operations):
+- Standard asyncio: 74-82ms
+- uvloop: 43-44ms
+- **Speedup**: ~1.9x
+
+## Usage
+
+### Basic Example
 
 ```python
-def patch_textual_web_mode():
-    """Enhance Textual web mode with image rendering"""
-    from textual._web import generate_web_app
-    
-    original_generate_web_app = generate_web_app
-    
-    def enhanced_generate_web_app(app_instance):
-        html = original_generate_web_app(app_instance)
-        
-        # Inject CSS for image styling
-        image_css = """
-        <style>
-        .web-image-container {
-            display: inline-block;
-            max-width: 100%;
-            border: 1px solid #444;
-            border-radius: 8px;
-            padding: 15px;
-            background: #1a1a1a;
-            margin: 10px;
-        }
-        
-        .web-image-container img {
-            max-width: 100%;
-            height: auto;
-            border-radius: 4px;
-            transition: transform 0.3s ease;
-        }
-        
-        .image-controls {
-            margin-top: 10px;
-            text-align: center;
-        }
-        
-        .image-controls button {
-            background: #333;
-            border: 1px solid #666;
-            color: white;
-            padding: 6px 12px;
-            margin: 0 4px;
-            border-radius: 4px;
-            cursor: pointer;
-            transition: background 0.2s;
-        }
-        
-        .image-controls button:hover {
-            background: #555;
-        }
-        </style>
-        """
-        
-        # Inject JavaScript for interactivity
-        image_js = """
-        <script>
-        function initImageWidgets() {
-            document.querySelectorAll('.web-image').forEach(element => {
-                const text = element.textContent;
-                const match = text.match(/\\[Web Image: (.+?)\\]/);
-                
-                if (match && window.imageData) {
-                    const imageInfo = match[1];
-                    const container = createImageContainer(imageInfo);
-                    element.innerHTML = '';
-                    element.appendChild(container);
-                }
-            });
-        }
-        
-        function createImageContainer(info) {
-            const container = document.createElement('div');
-            container.className = 'web-image-container';
-            
-            const img = document.createElement('img');
-            img.src = window.imageData; // Injected by the app
-            img.alt = info;
-            
-            const controls = document.createElement('div');
-            controls.className = 'image-controls';
-            controls.innerHTML = `
-                <button onclick="zoomImage(this, 1.2)">Zoom In</button>
-                <button onclick="zoomImage(this, 0.8)">Zoom Out</button>
-                <button onclick="resetZoom(this)">Reset</button>
-                <button onclick="downloadImage(this)">Download</button>
-            `;
-            
-            const info_div = document.createElement('div');
-            info_div.textContent = info;
-            info_div.style.color = '#888';
-            info_div.style.fontSize = '0.9em';
-            info_div.style.marginTop = '8px';
-            info_div.style.textAlign = 'center';
-            
-            container.appendChild(img);
-            container.appendChild(controls);
-            container.appendChild(info_div);
-            
-            return container;
-        }
-        
-        function zoomImage(button, factor) {
-            const img = button.parentElement.parentElement.querySelector('img');
-            const currentScale = parseFloat(img.dataset.scale || '1');
-            const newScale = Math.max(0.2, Math.min(3, currentScale * factor));
-            img.style.transform = `scale(${newScale})`;
-            img.dataset.scale = newScale;
-        }
-        
-        function resetZoom(button) {
-            const img = button.parentElement.parentElement.querySelector('img');
-            img.style.transform = 'scale(1)';
-            img.dataset.scale = '1';
-        }
-        
-        function downloadImage(button) {
-            const img = button.parentElement.parentElement.querySelector('img');
-            const link = document.createElement('a');
-            link.href = img.src;
-            link.download = 'image.png';
-            link.click();
-        }
-        
-        // Initialize when DOM loads
-        document.addEventListener('DOMContentLoaded', initImageWidgets);
-        
-        // Re-initialize on updates (for reactive content)
-        const observer = new MutationObserver(initImageWidgets);
-        observer.observe(document.body, { childList: true, subtree: true });
-        </script>
-        """
-        
-        # Inject before closing head tag
-        head_end = html.find('</head>')
-        if head_end != -1:
-            html = html[:head_end] + image_css + image_js + html[head_end:]
-            
-        return html
-    
-    # Apply the patch
-    import textual._web
-    textual._web.generate_web_app = enhanced_generate_web_app
-    
-    return True
+from textual.app import App
+from textual_image_web import WebImageWidget
+
+class ImageApp(App):
+    def compose(self):
+        yield WebImageWidget("image.png")
+
+if __name__ == "__main__":
+    app = ImageApp()
+    app.run()
 ```
 
-## 🔧 Configuration System
-
-### Environment Detection
-
-```python
-@dataclass
-class RenderingCapabilities:
-    """Detected terminal and environment capabilities"""
-    terminal_type: str
-    supports_sixel: bool = False
-    supports_kitty: bool = False
-    supports_iterm2: bool = False
-    supports_images: bool = False
-    web_mode: bool = False
-
-def detect_capabilities() -> RenderingCapabilities:
-    """Auto-detect rendering capabilities"""
-    caps = RenderingCapabilities()
-    
-    # Terminal detection
-    term = os.environ.get('TERM', '').lower()
-    term_program = os.environ.get('TERM_PROGRAM', '').lower()
-    
-    caps.terminal_type = term_program or term
-    
-    # Specific terminal support
-    if term_program == 'iterm.app':
-        caps.supports_iterm2 = True
-        caps.supports_images = True
-    elif term_program == 'kitty':
-        caps.supports_kitty = True
-        caps.supports_images = True
-    elif 'xterm' in term and 'sixel' in term:
-        caps.supports_sixel = True
-        caps.supports_images = True
-    
-    # Environment overrides
-    if os.environ.get('FORCE_SIXEL') == '1':
-        caps.supports_sixel = True
-        caps.supports_images = True
-    
-    return caps
-```
-
-### Backend Selection
-
-```python
-def choose_backend(capabilities: RenderingCapabilities, 
-                   preference: str = "auto") -> str:
-    """Choose optimal rendering backend"""
-    
-    if preference != "auto":
-        return preference
-    
-    # Priority order for auto-selection
-    if capabilities.supports_kitty:
-        return "kitty"
-    elif capabilities.supports_sixel:
-        return "sixel"  
-    elif capabilities.supports_iterm2:
-        return "iterm2"
-    elif capabilities.web_mode:
-        return "web"
-    else:
-        return "ascii"  # Universal fallback
-```
-
-## 🌐 Web Mode Features
-
-### Interactive Image Viewer
-- **Zoom Controls**: In/out with mouse wheel or buttons
-- **Pan Support**: Drag to move around zoomed images
-- **Download**: Save images directly from browser
-- **Responsive Design**: Adapts to different screen sizes
-
-### Performance Optimizations
-- **Lazy Loading**: Images load only when visible
-- **Automatic Resizing**: Large images scaled for web display
-- **Compression**: Efficient base64 encoding with quality controls
-- **Caching**: Avoid re-encoding identical images
-
-## 🧪 Examples and Use Cases
-
-### Scientific Data Visualization
-
-```python
-from textual.app import App, ComposeResult
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Header, Footer, DataTable
-from textual_image_rendering import ImageWidget
-import matplotlib.pyplot as plt
-import numpy as np
-
-class DataAnalysisApp(App):
-    """Scientific data analysis with integrated plots"""
-    
-    def compose(self) -> ComposeResult:
-        yield Header()
-        
-        with Horizontal():
-            # Data table on the left
-            yield DataTable(id="data_table")
-            
-            # Live plot on the right  
-            with Vertical():
-                yield ImageWidget(self.create_plot(), id="main_plot")
-                yield ImageWidget(self.create_histogram(), id="hist_plot")
-        
-        yield Footer()
-    
-    def create_plot(self):
-        """Generate matplotlib figure"""
-        fig, ax = plt.subplots(figsize=(8, 6))
-        x = np.linspace(0, 10, 100)
-        ax.plot(x, np.sin(x), label='sin(x)')
-        ax.plot(x, np.cos(x), label='cos(x)')
-        ax.legend()
-        ax.set_title('Live Data Visualization')
-        return fig
-    
-    def create_histogram(self):
-        """Generate histogram"""
-        fig, ax = plt.subplots(figsize=(8, 4))
-        data = np.random.normal(0, 1, 1000)
-        ax.hist(data, bins=30, alpha=0.7)
-        ax.set_title('Data Distribution')
-        return fig
-
-# Can run in terminal or web mode
-app = DataAnalysisApp()
-app.run()  # Terminal mode
-# app.run(web_mode=True, port=8000)  # Web mode
-```
-
-### Image Gallery Browser
-
-```python
-class ImageGalleryApp(App):
-    """Browse and display images from a directory"""
-    
-    def __init__(self, image_dir: str):
-        super().__init__()
-        self.image_dir = Path(image_dir)
-        self.images = list(self.image_dir.glob("*.{png,jpg,jpeg,gif}"))
-        self.current_index = 0
-    
-    def compose(self) -> ComposeResult:
-        yield Header()
-        yield ImageWidget(
-            self.images[self.current_index],
-            max_width=1000,
-            max_height=800
-        )
-        yield Footer()
-    
-    def on_key(self, event):
-        """Navigate with arrow keys"""
-        if event.key == "left" and self.current_index > 0:
-            self.current_index -= 1
-            self.refresh_image()
-        elif event.key == "right" and self.current_index < len(self.images) - 1:
-            self.current_index += 1
-            self.refresh_image()
-    
-    def refresh_image(self):
-        """Update displayed image"""
-        image_widget = self.query_one(ImageWidget)
-        image_widget.update_image(self.images[self.current_index])
-
-# Usage
-gallery = ImageGalleryApp("~/Pictures")
-gallery.run()
-```
-
-## 📊 Performance Benchmarks
-
-### Terminal Rendering
-- **Sixel**: ~50ms for 800x600 image
-- **Kitty**: ~30ms for 800x600 image  
-- **ASCII**: ~10ms for any size
-- **Memory**: ~2x image size during processing
-
-### Web Mode
-- **Initial Load**: <2s with image patches
-- **Image Display**: <100ms per image
-- **Interactive Updates**: <50ms for zoom/pan
-- **Network Transfer**: Efficient base64 encoding
-
-## 🚦 Testing Matrix
-
-### Supported Terminals
-- ✅ iTerm2 (macOS) - Inline images
-- ✅ Kitty - Graphics protocol
-- ✅ XTerm with sixel - Sixel protocol
-- ✅ Windows Terminal - ASCII fallback
-- ✅ Alacritty - ASCII fallback
-- ✅ Web browsers - Full image support
-
-### Supported Image Formats
-- ✅ PIL Images (PNG, JPEG, GIF, TIFF, BMP)
-- ✅ Matplotlib figures
-- ✅ NumPy arrays (2D grayscale, 3D color)
-- ✅ File paths to image files
-- ✅ Base64 encoded images
-- ✅ Bytes objects (auto-detect format)
-
-### Platform Support
-- ✅ Linux (all terminals tested)
-- ✅ macOS (iTerm2, Terminal.app, Kitty)
-- ✅ Windows (Windows Terminal, ConEmu, WSL)
-- ✅ Web deployment (all modern browsers)
-
-## 🔮 Future Roadmap
-
-### Phase 1: Core Features (Current)
-- [x] Multi-backend rendering system
-- [x] Terminal capability detection
-- [x] Web mode image support  
-- [x] Universal image conversion
-- [x] Basic zoom/pan controls
-
-### Phase 2: Enhanced Features
-- [ ] Animation support (GIF, video)
-- [ ] Image editing tools (crop, rotate, filters)
-- [ ] Multiple image layouts (grid, carousel)
-- [ ] Performance optimizations
-- [ ] Comprehensive test suite
-
-### Phase 3: Advanced Applications  
-- [ ] Integration with data science libraries
-- [ ] Real-time image streaming
-- [ ] Collaborative image annotation
-- [ ] Cloud storage integration
-- [ ] Medical imaging (DICOM) support
-
-## 🤝 Contributing
-
-We welcome contributions! Here's how to get started:
-
-### Development Setup
+### Command Line
 
 ```bash
-# Clone the repository
-git clone https://github.com/rolveb/textual-image-rendering
-cd textual-image-rendering
+# View image in terminal/web
+python -m textual_image_web image.png
 
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+# Start web server
+python -m textual_image_web image.png --web --port 8000
 
-# Install development dependencies
-pip install -e .[dev]
-
-# Run tests
-pytest tests/
-
-# Run examples
-python examples/gallery_app.py
-python examples/data_visualization.py
+# Force specific protocol
+python -m textual_image_web image.png --force-sixel
 ```
 
-### Areas for Contribution
+### Web Server
 
-1. **Terminal Support**: Add support for more terminal types
-2. **Performance**: Optimize rendering and memory usage
-3. **Features**: Implement advanced image manipulation
-4. **Documentation**: Improve guides and API docs
-5. **Testing**: Expand test coverage and CI/CD
+```bash
+# Standalone server
+python -c "from textual_image_web.web_server import serve_standalone; serve_standalone()"
 
-### Code Style
-- Use `black` for formatting
-- Type hints required for all public APIs
-- Docstrings for all classes and functions
-- Tests for all new features
+# Or embed in your FastAPI app
+from textual_image_web.web_server import create_image_viewer_app
+from fastapi import FastAPI
 
-## 📝 License
+main_app = FastAPI()
+image_app = create_image_viewer_app()
+main_app.mount("/images", image_app)
+```
 
-**MIT License** - This project is released under the MIT License for maximum flexibility and compatibility.
+## Installation
 
-### Dependency Licenses
+```bash
+# Core dependencies
+pip install textual-image-web
 
-This project has the following licensing structure:
+# With web server
+pip install textual-image-web[web]
 
-- **Your Code**: MIT License (Copyright © 2024 Rolv Erlend Bredesen)
-- **textual-image**: LGPL-3.0 (by Simon Hayessen @lnqs)
-- **Textual**: MIT License (by Will McGugan & Textualize)
-- **Rich**: MIT License (by Will McGugan)
-- **Pillow**: MIT-CMU License (PIL Fork)
+# Development
+pip install textual-image-web[dev]
 
-### LGPL Compliance Note
+# Optimal performance
+pip install uvloop  # Automatic 1.9x speedup for web server
+```
 
-This package uses `textual-image` as a **library dependency** (not copying/modifying source), which is fully compliant with LGPL-3.0 terms. The MIT-licensed code in this project can legally depend on LGPL-3.0 libraries.
+## Testing
 
-**Legal Flexibility**: This package can be voided of GPL restrictions if the upstream `textual-image` author agrees to void or change their LGPL-3.0 license. If such an agreement is reached, the entire project could be released under pure MIT without any copyleft restrictions.
+```bash
+# Run all tests (16 tests)
+pytest tests/
 
-For complete licensing details, see:
-- [LICENSE](https://github.com/rolveb/textual-image-web/blob/main/LICENSE) - MIT License text
-- [NOTICE](https://github.com/rolveb/textual-image-web/blob/main/NOTICE) - Third-party attributions
-- [LICENSE_SUMMARY.md](https://github.com/rolveb/textual-image-web/blob/main/LICENSE_SUMMARY.md) - Complete legal analysis
+# Test uvloop integration
+pytest tests/test_uvloop.py -v
 
-## 🙏 Acknowledgments
+# Basic functionality
+pytest tests/test_basic.py -v
+```
 
-### Authors
-- **Primary Author**: Rolv Erlend Bredesen (@rolveb) - Original concept and implementation
-- **AI Assistant**: Claude Sonnet (Anthropic) - Code generation, architecture consultation, and documentation
+### Test Coverage
 
-### Dependencies and Special Thanks
-- **Textual Team** (MIT): For creating an amazing TUI framework
-- **Will McGugan**: Creator of Textual and Rich
-- **Simon Hayessen (@lnqs)**: For the textual-image library (LGPL-3.0)
-- **Pillow Team**: For essential image processing capabilities
-- **Community**: For testing and feedback across different terminals and platforms
+- ✓ Package imports and version
+- ✓ Terminal capability detection
+- ✓ Image conversion (PIL, numpy)
+- ✓ Base64 encoding
+- ✓ Widget creation
+- ✓ uvloop installation and compatibility
+- ✓ Event loop creation with uvloop
+- ✓ Async execution with uvloop
+- ✓ uvicorn integration
+- ✓ FastAPI web server with uvloop
 
-For complete credits, see [CREDITS.md](https://github.com/rolveb/textual-image-web/blob/main/CREDITS.md)
+## Roadmap
 
-## 📞 Contact
+### Phase 1 (Current - v0.1.0)
+- [x] Terminal detection
+- [x] Web image rendering
+- [x] FastAPI server
+- [x] uvloop integration
+- [x] Basic test suite
 
-- **GitHub**: [@rolveb](https://github.com/rolveb)
-- **Issues**: [Report bugs or request features](https://github.com/rolveb/textual-image-rendering/issues)
-- **Discussions**: [Join the conversation](https://github.com/rolveb/textual-image-rendering/discussions)
+### Phase 2 (v0.2.0)
+- [ ] Image caching
+- [ ] Lazy loading
+- [ ] Multiple image layouts
+- [ ] Enhanced zoom/pan controls
+- [ ] Performance profiling
+
+### Phase 3 (v0.3.0)
+- [ ] Animation support (GIF)
+- [ ] Image editing tools
+- [ ] Quarto integration improvements
+- [ ] CI/CD pipeline
+- [ ] Documentation site
+
+## Dependencies
+
+**Core**:
+- textual >= 0.40.0
+- textual-image >= 0.7.0 (LGPL-3.0)
+- pillow >= 9.0.0
+- rich >= 13.0.0
+
+**Optional (web)**:
+- fastapi
+- uvicorn
+- uvloop (recommended for performance)
+- python-multipart
+
+**Dev**:
+- pytest >= 7.0.0
+- pytest-cov >= 4.0.0
+- ruff >= 0.1.0
+- mypy >= 1.0.0
+
+## License
+
+**MIT License** - See [LICENSE](../LICENSE)
+
+**Important**: This package depends on `textual-image` (LGPL-3.0) as a library dependency. See [LICENSE_SUMMARY.md](../LICENSE_SUMMARY.md) for details.
+
+## Credits
+
+**Author**: Rolv Erlend Bredesen ([@rolveb](https://github.com/rolveb))
+**AI Assistant**: Claude Sonnet (Anthropic)
+
+**Special Thanks**:
+- Textual by Will McGugan & Textualize
+- textual-image by Simon Hayessen (@lnqs)
+- Python community
+
+## Contact
+
+- **GitHub**: [rolveb/textual-image-web](https://github.com/rolveb/textual-image-web)
+- **Issues**: [Report bugs](https://github.com/rolveb/textual-image-web/issues)
 
 ---
 
-*Ready to bring rich image rendering to your Textual applications? Try it out and let us know what you think!*
+*Efficient web-based image rendering for Textual applications*
