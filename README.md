@@ -153,7 +153,7 @@ cookie too. `web_server.py` (the image upload page) has no login; it listens on 
 
 - Python 3.11+, Linux or macOS
 - textual >= 0.40.0
-- pillow >= 9.0.0
+- pillow >= 9.0.0, numpy
 - textual-serve >= 1.0.0
 - textual-image >= 0.7.0 (optional, for terminal graphics fallback)
 - img2sixel (optional, for fast sixel rendering)

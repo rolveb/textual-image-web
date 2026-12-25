@@ -42,6 +42,7 @@ classifiers = [
 dependencies = [
     "textual>=0.40.0",
     "pillow>=9.0.0",
+    "numpy>=1.24",
     "rich>=13.0.0",
 ]
 
@@ -57,7 +58,7 @@ ipython = [
     "ipython>=8.0.0",
 ]
 dev = [
-    "numpy",
+    "playwright",
     "textual-image-web[terminal,serve]",
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
