@@ -68,8 +68,8 @@ files = "yazi ~"
 wind = "python ~/apps/wind.py"
 ```
 
-Terminal programs show no images in the browser. `--windows` adds the terminal programs of the list. `--byobu` is a second view of the same windows: choosing a window there does not change
-your terminal, but the size of a window follows the view that was used last.
+Terminal programs show no images in the browser. `--windows` adds the terminal programs of the list. `--byobu` is shared: everybody who connects sees and controls the same
+window as your terminal, and its size follows whoever used it last. `--view-login` prints a second address for people who may only look.
 
 ### IPython shell with inline images
 
@@ -138,12 +138,43 @@ pytest tests/
 
 Whoever reaches a window can type into it. For a terminal that means: run any command as you. Therefore:
 
-- only this computer can connect, and every browser needs the login address that is printed at each start;
+- only this computer can connect unless you say otherwise, and every browser needs the login address that is printed at each start;
 - WebSockets are accepted from the server's own page only, requests under its own name only; other sites cannot frame the page;
 - the browser sends the name of an app, never a command; dropping a file does something only in the Python shell of this package.
 
-From another computer: `ssh -L 8000:localhost:8000 HOST`, then open the printed address there. Do not open the port to a network: the
-server speaks plain http. Behind a reverse proxy with https, use `AppsServer(..., public_url="https://...", allow_network=True)`.
+### From other computers
+
+| Situation | How | On the way |
+|---|---|---|
+| anywhere, also from a company network | `ssh -L 8000:localhost:8000 HOST`, then the printed address | encrypted by SSH |
+| a network where you trust every device | `--network` | plain `ws:`, readable and changeable by others on it |
+| only at home | `--auto`, with `[web] home = ["NAME"]` in the list (names of NetworkManager connections) | the same; elsewhere only this computer |
+| network, encrypted | `--network --tls-cert FILE --tls-key FILE` | `https:` and `wss:` |
+| inside a service with its own sign-in | see below | `https:` and `wss:` |
+
+**Inside another service.** The service does the sign-in and the certificate, for example nginx with oauth2-proxy:
+
+```nginx
+location /byobu/ {
+    auth_request /oauth2/auth;                              # only people who are signed in
+    proxy_pass http://127.0.0.1:8000/;                      # the "/" at the end removes /byobu
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_set_header X-Gate-Secret "CONTENT-OF-THE-FILE";   # replaces what a visitor sends
+    proxy_set_header X-Gate-Role "control";                 # or "view", with --view-login
+    proxy_read_timeout 1h;
+}
+```
+
+```bash
+(umask 077; openssl rand -hex 32 > ~/.config/sixel-term/gate-secret)
+textual-image-web --byobu --public-url https://gate.example/byobu --gate-secret ~/.config/sixel-term/gate-secret
+```
+
+Add `--frame-from https://portal.example` if another page shows it in a frame. Whoever gets through the gate has a command line as you:
+let the gate admit named people only. The nginx example is not tested yet; the headers and addresses it relies on are.
 
 Known limits: other users of the same computer cannot get in without the address, but it stands in the terminal and in the system log of
 the service. Cookies are shared between the ports of `localhost`, so another web server you run on this computer receives the login

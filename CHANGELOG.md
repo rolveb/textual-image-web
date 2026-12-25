@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the list that sixel-term uses too
 - `FastImageWidget`, `FigureWidget`, IPython support, `SixelCapture` (0.2.0, not published before)
 
+- one byobu for several people at once; `--view-login` for people who may only look
+- `--network`, `--auto`, `--tls-cert`, and `--public-url` / `--gate-secret` / `--frame-from` for a place inside another service (`wss:`)
+
 ### Fixed
 - images in foot, kitty, Ghostty and inside tmux/byobu; no coloured strip below images in tmux
 - the image in the browser goes away and comes back with its tab

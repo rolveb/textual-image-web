@@ -33,7 +33,7 @@
         const n = NAMES[now];
         if (!frames[n]) {                                   // starts when it is first looked at
           const f = frames[n] = document.createElement("iframe");
-          f.src = "/app/" + encodeURIComponent(n); f.title = n; views.append(f);
+          f.src = {{ base|tojson }} + "/app/" + encodeURIComponent(n); f.title = n; views.append(f);
         }
         for (const k in frames) frames[k].classList.toggle("on", k === n);
         [...nav.children].forEach((b, j) => b.setAttribute("aria-selected", j === now));

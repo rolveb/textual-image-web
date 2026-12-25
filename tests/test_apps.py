@@ -168,3 +168,79 @@ async def test_number_of_windows_is_limited():
 def test_network_needs_a_decision():
     with pytest.raises(ValueError, match="network"):
         AppsServer({"a": "x"}, host="0.0.0.0")
+
+
+GATE = "g" * 40
+
+
+@pytest.mark.asyncio
+async def test_behind_a_gate_with_https_and_a_path():
+    server = AppsServer({}, {"byobu": "echo up; sleep 9"}, public_url="https://gate.example/tools/byobu/", gate_secret=GATE, frame_from="https://gate.example")
+    async with TestClient(TestServer(await server._make_app())) as c:
+        gate = {"Host": "gate.example", "X-Gate-Secret": GATE}
+        r = await c.get("/", headers=gate)
+        page = await r.text()
+        assert r.status == 200 and "wss://gate.example/tools/byobu/ws/byobu" in page and "https://gate.example/tools/byobu/static/" in page
+        assert "frame-ancestors 'self' https://gate.example;" in r.headers["Content-Security-Policy"]
+        assert (await c.get("/", headers={"Host": "gate.example"})).status == 401                                     # around the gate
+        assert (await c.get("/", headers=gate | {"X-Gate-Secret": "g" * 39})).status == 401
+        assert (await c.get("/ws/byobu", headers=UPGRADE | gate | {"Origin": "https://other.example"})).status == 403  # another site
+        assert (await c.get("/ws/byobu", headers=UPGRADE | gate)).status == 403
+        async with c.ws_connect("/ws/byobu", headers=gate | {"Origin": "https://gate.example"}) as ws:
+            await until(ws, b"up")
+        r = await c.post("/login", data=server._secret, headers={"Host": "gate.example", "Origin": "https://gate.example"})
+        assert r.status == 200 and "Secure" in r.headers["Set-Cookie"] and "Path=/tools/byobu" in r.headers["Set-Cookie"]
+
+
+@pytest.mark.asyncio
+async def test_the_gate_header_means_nothing_without_a_gate():
+    async with running(AppsServer({"a": "echo 1"}), login=False) as c:
+        for value in ("", "None", "x"):
+            assert (await c.get("/", headers={"X-Gate-Secret": value})).status == 401
+
+
+def test_options_are_checked(tmp_path, capsys):
+    from textual_image_web.serve import main
+    f = tmp_path / "secret"
+    f.write_text(GATE)
+    f.chmod(0o644)
+    for args, text in ((["--gate-secret", str(f)], "chmod 600"), (["--tls-cert", "x"], "belong together"), (["--public-url", "https://a b"], "must look like"),
+                       (["--frame-from", "https://x; script-src *"], "frame_from")):
+        with pytest.raises(SystemExit):
+            main(["echo", *args])
+        assert text in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_look_only():
+    server = AppsServer({"a": "echo secret"}, {"sh": "read x; echo typed-$x"}, view={"sh": "echo picture; read x; echo typed-$x"})
+    async with running(server, login=False) as c:
+        assert (await c.post("/login", data=server._view_secret, headers=c.origin)).status == 200
+        page = await (await c.get("/")).text()
+        assert "/ws/sh" in page and "tablist" not in page
+        assert (await c.get("/ws/a", headers=UPGRADE | c.origin)).status == 403
+        async with c.ws_connect("/ws/sh", headers=c.origin) as ws:
+            await until(ws, b"picture")
+            await ws.send_json(["stdin", "abc\r"])
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(until(ws, b"typed"), 1)
+
+
+@pytest.mark.asyncio
+async def test_look_only_must_be_wanted():
+    server = AppsServer({}, {"sh": "echo no"}, gate_secret=GATE)
+    async with running(server, login=False) as c:
+        assert (await c.post("/login", data=server._view_secret, headers=c.origin)).status == 401
+        assert (await c.get("/", headers={"X-Gate-Secret": GATE, "X-Gate-Role": "view"})).status == 403
+
+
+def test_home_network(tmp_path, monkeypatch):
+    from textual_image_web import serve
+    tool = tmp_path / "nmcli"
+    tool.write_text("#!/bin/sh\necho my-home; echo docker0\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert serve._at_home(str(write(tmp_path, '[web]\nhome = ["my-home"]\n')))
+    assert not serve._at_home(str(write(tmp_path, '[web]\nhome = ["my"]\n')))
+    assert not serve._at_home(str(write(tmp_path, '[web]\nhome = "my-home"\n')))
+    assert not serve._at_home(str(write(tmp_path, "")))

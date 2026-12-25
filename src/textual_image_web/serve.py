@@ -46,10 +46,17 @@ import json
 import logging
 import os
 import pty
+import re
 import secrets
 import signal
+import socket
+import ssl
+import stat
 import struct
+import subprocess
+import sys
 import termios
+import tomllib
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -158,6 +165,13 @@ class TerminalService:
                 await asyncio.wait_for(self.process.wait(), 2)
 
 
+class ViewService(TerminalService):
+    """A terminal program for people who may only look: nothing they type reaches it."""
+
+    async def send_bytes(self, data: bytes) -> bool:
+        return True
+
+
 class ImageAppService(AppService):
     """AppService that intercepts image meta messages."""
 
@@ -176,9 +190,9 @@ class ImageAppService(AppService):
 
 _LOGIN_PAGE = """<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Login</title><body style="font:16px sans-serif;margin:3em">
 <p id="m">Logging in ...</p><script>
-const secret = location.hash.slice(1); history.replaceState(null, "", "/login");
-fetch("/login", { method: "POST", body: secret }).then(async r => {
-  if (r.ok) location.replace("/"); else document.getElementById("m").textContent = await r.text();
+const secret = location.hash.slice(1); history.replaceState(null, "", location.pathname);
+fetch(location.pathname, { method: "POST", body: secret }).then(async r => {
+  if (r.ok) location.replace(location.pathname.slice(0, -"login".length)); else document.getElementById("m").textContent = await r.text();
 });
 </script></body></html>"""
 
@@ -195,8 +209,11 @@ class ImageServer(Server):
         - Every page and WebSocket needs a login: open ``login_url`` once per browser. The secret is new at every start. It stands
           behind the ``#``, which browsers do not send, and becomes a cookie that scripts and other sites cannot use.
         - WebSockets are accepted from this server's own pages only, requests under this server's own name only (DNS rebinding).
-        - Only this computer can connect. Another ``host`` needs ``allow_network=True``, and then a reverse proxy with https in front:
-          this server speaks plain http. Safer from elsewhere: ``ssh -L 8000:localhost:8000 HOST``.
+        - Only this computer can connect. Another ``host`` needs ``allow_network=True``. Without ``tls`` that is plain http and ws: others
+          on the network can read and change everything. ``tls=(certificate, key)`` or a proxy with https makes it https and wss.
+        - Behind a service with its own sign-in: ``public_url`` is the address in the browser, also with a path; the proxy removes the path
+          and keeps the Host header. With ``gate_secret`` a request with this secret in the header ``X-Gate-Secret`` needs no second
+          login: the proxy must set the header itself, only for people who are signed in. ``frame_from``: a site that may frame the page.
     """
 
     def __init__(
@@ -208,10 +225,22 @@ class ImageServer(Server):
         public_url: str | None = None,
         allow_network: bool = False,
         max_connections: int = 32,
+        tls: tuple[str, str] | None = None,
+        gate_secret: str | None = None,
+        frame_from: str | None = None,
     ):
         if host not in ("localhost", "127.0.0.1", "::1") and not allow_network:
             raise ValueError(f"host {host!r} can be reached from the network, over plain http. Use ssh -L, or allow_network=True behind https.")
+        if gate_secret is not None and len(gate_secret) < 32:
+            raise ValueError("the secret of the gate must have at least 32 characters")
+        if frame_from is not None and not re.fullmatch(r"https?://[A-Za-z0-9.:-]+", frame_from):
+            raise ValueError("frame_from must look like https://name.example")
+        self._tls, self._gate, self._frame_from = tls, gate_secret, frame_from
+        if tls and public_url is None:
+            public_url = f"https://{host}:{port}"
         self._secret, self._session = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self._view_secret, self._view_session = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        self.view_only: dict[str, str] = {}         # what somebody with the look-only login gets: {name: command}
         self._cookie = f"textual_image_web_{port}"
         self._free = max_connections
         super().__init__(
@@ -219,34 +248,70 @@ class ImageServer(Server):
             host=host,
             port=port,
             title=title,
-            public_url=public_url,
+            public_url=public_url.rstrip("/") if public_url else None,
         )
 
     file_import = False         # dropping files on the page: only for the Python shell of this package
 
     async def handle_index(self, request: web.Request) -> web.Response:
+        if request["role"] != "control":
+            raise web.HTTPForbidden(text="Only looking is not possible here")
         context = await Server.handle_index.__wrapped__(self, request)       # the function below textual-serve's template decorator
-        return aiohttp_jinja2.render_template("app_index.html", request, context | {"file_import": "yes" if self.file_import else "no"})
+        return aiohttp_jinja2.render_template("app_index.html", request, context | {"file_import": "yes" if self.file_import else "no", "base": self._base})
+
+    @property
+    def _origin(self) -> str:
+        parts = urlsplit(self.public_url)
+        return f"{parts.scheme}://{parts.netloc}"
+
+    @property
+    def _base(self) -> str:
+        """The path of the page in the browser, "" or "/something"."""
+        return urlsplit(self.public_url).path.rstrip("/")
+
+    def serve(self, debug: bool = False) -> None:
+        self.debug = debug
+        self.initialize_logging()
+        context = None
+        if self._tls:
+            context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            context.load_cert_chain(*self._tls)
+        web.run_app(self._make_app(), host=self.host, port=self.port, ssl_context=context, print=lambda *_: None)
 
     @property
     def login_url(self) -> str:
         """Open this once in each browser."""
         return f"{self.public_url.rstrip('/')}/login#{self._secret}"
 
+    @property
+    def view_url(self) -> str:
+        """The same for people who may only look."""
+        return f"{self.public_url.rstrip('/')}/login#{self._view_secret}"
+
     async def on_startup(self, app: web.Application) -> None:
         self.console.print(f"Open [bold]{self.login_url}[/]  (Ctrl+C ends the server)", soft_wrap=True, highlight=False)
+        if self.view_only:
+            self.console.print(f"Only looking: [bold]{self.view_url}[/]", soft_wrap=True, highlight=False)
 
     @web.middleware
     async def _guard(self, request: web.Request, handler: Any) -> web.StreamResponse:
         if request.host != urlsplit(self.public_url).netloc:
             raise web.HTTPForbidden(text="Wrong host name")
-        if request.path != "/login" and not hmac.compare_digest(request.cookies.get(self._cookie, "").encode(), self._session.encode()):
+        cookie = request.cookies.get(self._cookie, "").encode()
+        role = "control" if hmac.compare_digest(cookie, self._session.encode()) else ""
+        if self.view_only and hmac.compare_digest(cookie, self._view_session.encode()):
+            role = "view"
+        if self._gate and hmac.compare_digest(request.headers.get("X-Gate-Secret", "").encode(), self._gate.encode()):
+            role = "control" if request.headers.get("X-Gate-Role", "control") == "control" else "view"
+        if request.path != "/login" and not role:
             raise web.HTTPUnauthorized(text="Open the address with the login that the server printed when it started.")
+        if role == "view" and not self.view_only:
+            raise web.HTTPForbidden(text="Looking only is not possible here")
+        request["role"] = role
         return await handler(request)
 
-    @staticmethod
-    async def _headers(request: web.Request, response: web.StreamResponse) -> None:
-        response.headers.setdefault("Content-Security-Policy", "frame-ancestors 'self'; object-src 'none'; base-uri 'none'")
+    async def _headers(self, request: web.Request, response: web.StreamResponse) -> None:
+        response.headers.setdefault("Content-Security-Policy", f"frame-ancestors 'self' {self._frame_from or ''}; object-src 'none'; base-uri 'none'")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         if not request.path.startswith(("/static/", "/image-web/")):
@@ -255,12 +320,17 @@ class ImageServer(Server):
     async def handle_login(self, request: web.Request) -> web.Response:
         if request.method == "GET":
             return web.Response(text=_LOGIN_PAGE, content_type="text/html")
-        if request.headers.get("Origin", "").rstrip("/") != self.public_url.rstrip("/"):
+        if request.headers.get("Origin", "") != self._origin:
             raise web.HTTPForbidden(text="Origin not allowed")
-        if not hmac.compare_digest(await request.read(), self._secret.encode()):
+        given = await request.read()
+        if hmac.compare_digest(given, self._secret.encode()):
+            session = self._session
+        elif self.view_only and hmac.compare_digest(given, self._view_secret.encode()):
+            session = self._view_session
+        else:
             raise web.HTTPUnauthorized(text="Wrong login: use the newest address that the server printed.")
         response = web.Response(text="ok")
-        response.set_cookie(self._cookie, self._session, httponly=True, samesite="Strict", path="/",
+        response.set_cookie(self._cookie, session, httponly=True, samesite="Strict", path=self._base or "/",
                             secure=self.public_url.startswith("https"))
         return response
 
@@ -305,6 +375,8 @@ class ImageServer(Server):
 
     def service_for(self, request: web.Request) -> tuple[type, str]:
         """What runs behind this connection, and its command."""
+        if request["role"] != "control":
+            raise web.HTTPForbidden(text="Only looking is not possible here")
         return ImageAppService, self.command
 
     async def handle_websocket(self, request: web.Request) -> web.WebSocketResponse:
@@ -314,7 +386,7 @@ class ImageServer(Server):
         """
         # ── Origin validation (CSWSH protection) ────────────────────
         origin = request.headers.get("Origin", "")
-        if origin.rstrip("/") != self.public_url.rstrip("/"):
+        if origin != self._origin:
             log.warning(f"Rejected WebSocket from origin {origin!r}")
             raise web.HTTPForbidden(text="Origin not allowed")
         if self._free <= 0:
@@ -363,15 +435,21 @@ class AppsServer(ImageServer):
     those run in a pseudo terminal, without images.
     """
 
-    def __init__(self, apps: dict[str, str], terminals: dict[str, str] | None = None, title: str = "Apps", **kwargs: Any):
+    def __init__(self, apps: dict[str, str], terminals: dict[str, str] | None = None, title: str = "Apps",
+                 view: dict[str, str] | None = None, **kwargs: Any):
         self.apps, self.terminals = apps, terminals or {}
         self.names = list(dict.fromkeys([*self.terminals, *self.apps]))
         if not self.names:
             raise ValueError("no apps to serve")
         super().__init__("", title=title, **kwargs)
+        self.view_only = view or {}
 
     def service_for(self, request: web.Request) -> tuple[type, str]:
         name = request.match_info.get("name", "")
+        if request["role"] != "control":
+            if name not in self.view_only:
+                raise web.HTTPForbidden(text="Not for looking only")
+            return ViewService, self.view_only[name]
         if name in self.apps:
             return ImageAppService, self.apps[name]
         if name in self.terminals:
@@ -385,9 +463,10 @@ class AppsServer(ImageServer):
         return app
 
     async def handle_index(self, request: web.Request) -> web.Response:
-        if len(self.names) == 1:                    # no bar around a single window: byobu has its own, and gets F3 / F4 itself
-            return await self._app_page(request, self.names[0])
-        return aiohttp_jinja2.render_template("apps_index.html", request, {"title": self.title, "names": self.names})
+        names = self.names if request["role"] == "control" else list(self.view_only)
+        if len(names) == 1:                         # no bar around a single window: byobu has its own, and gets F3 / F4 itself
+            return await self._app_page(request, names[0])
+        return aiohttp_jinja2.render_template("apps_index.html", request, {"title": self.title, "names": names, "base": self._base})
 
     async def handle_app(self, request: web.Request) -> web.Response:
         name = request.match_info["name"]
@@ -397,7 +476,7 @@ class AppsServer(ImageServer):
 
     async def _app_page(self, request: web.Request, name: str) -> web.Response:
         context = await self._app_context(request)
-        context["application"] = {"name": name}
+        context["application"], context["base"] = {"name": name}, self._base
         context["app_websocket_url"] += "/" + quote(name, safe="")
         return aiohttp_jinja2.render_template("app_index.html", request, context)
 
@@ -413,7 +492,33 @@ def _to_int(value: str, default: int) -> int:
         return default
 
 
-def _run(server: ImageServer, open_browser: bool) -> None:
+def _own_address() -> str:
+    """This computer's address on the network (nothing is sent)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))
+            return s.getsockname()[0]
+        except OSError:
+            return socket.gethostname()
+
+
+def _at_home(file: str | None) -> bool:
+    """Is this computer connected to one of the networks in [web] home? By the names of NetworkManager (Linux)."""
+    from textual_image_web.apps import default_file
+    try:
+        with open(Path(file).expanduser() if file else default_file(), "rb") as f:
+            home = tomllib.load(f).get("web", {}).get("home", [])
+        out = subprocess.run(["nmcli", "-t", "-g", "NAME", "connection", "show", "--active"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return isinstance(home, list) and any(name in home for name in out.splitlines())
+
+
+def _start(ap: Any, open_browser: bool, kind: type[ImageServer], *args: Any, **options: Any) -> None:
+    try:
+        server = kind(*args, **options)
+    except ValueError as e:
+        ap.error(str(e))
     if open_browser:
         import threading
         import webbrowser
@@ -430,19 +535,54 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("command", nargs="*", help="one app, e.g. 'python my_app.py'; without it: all apps of the list")
     ap.add_argument("--apps", metavar="FILE", help=f"the list of apps (default {default_file()})")
     ap.add_argument("--windows", action="store_true", help="also the terminal programs of the list ([windows])")
-    ap.add_argument("--byobu", action="store_true", help="the byobu or tmux session that is running; alone unless --windows or --apps is given")
+    ap.add_argument("--byobu", action="store_true", help="the byobu or tmux session that is running, shared by all who connect; alone unless --windows or --apps is given")
     ap.add_argument("--open", action="store_true", help="open the page in your browser")
-    ap.add_argument("--host", default="localhost")
+    ap.add_argument("--view-login", action="store_true", help="with --byobu: print a second address, for people who may only look")
+    net = ap.add_argument_group("from other computers")
+    net.add_argument("--auto", action="store_true", help="--network, but only while connected to a network of the list: [web] home = [\"NAME\"]")
+    net.add_argument("--network", action="store_true", help="listen on the network; plain http and ws unless --tls-cert is given")
+    net.add_argument("--tls-cert", metavar="FILE", help="certificate (with its chain): https and wss")
+    net.add_argument("--tls-key", metavar="FILE", help="its private key")
+    net.add_argument("--public-url", metavar="URL", help="the address in the browser, e.g. https://gate.example/byobu behind a proxy")
+    net.add_argument("--gate-secret", metavar="FILE", help="a proxy with its own sign-in sends the content of this file as X-Gate-Secret")
+    net.add_argument("--frame-from", metavar="URL", help="a site that may show the page in a frame, e.g. https://gate.example")
     ap.add_argument("--port", type=int, default=8000)
     a = ap.parse_args(argv)
+    if bool(a.tls_cert) != bool(a.tls_key):
+        ap.error("--tls-cert and --tls-key belong together")
+    if a.public_url and not re.fullmatch(r"https?://[A-Za-z0-9.:-]+(/[A-Za-z0-9._/-]*)?", a.public_url):
+        ap.error("--public-url must look like https://name.example or https://name.example/path")
+    gate = None
+    if a.gate_secret:
+        file = Path(a.gate_secret).expanduser()
+        try:
+            if stat.S_IMODE(file.stat().st_mode) & 0o077:
+                ap.error(f"others can read {file}: chmod 600 {file}")
+            gate = file.read_text().strip()
+        except OSError as e:
+            ap.error(str(e))
+    if a.auto and not a.network and _at_home(a.apps):
+        a.network = True
+    # one address, not 0.0.0.0: a laptop that is carried to another network is no longer reachable there
+    options: dict[str, Any] = dict(host=_own_address() if a.network else "localhost", port=a.port, allow_network=a.network,
+                                   tls=(a.tls_cert, a.tls_key) if a.tls_cert else None, gate_secret=gate, frame_from=a.frame_from,
+                                   public_url=a.public_url)
+    if a.network and not a.public_url:
+        options["public_url"] = f"{'https' if a.tls_cert else 'http'}://{_own_address()}:{a.port}"
+    if a.network and not a.tls_cert:
+        print("NOTE: plain http and ws. Others on this network can read what you see and type, and take over the session.", file=sys.stderr)
     if a.command and a.apps:
         ap.error("give a command or --apps, not both")
     if a.command:
-        _run(ImageServer(" ".join(a.command), host=a.host, port=a.port), a.open)
+        _start(ap, a.open, ImageServer, " ".join(a.command), **options)
         return
     terminals: dict[str, str] = {}
-    if a.byobu:      # a second view of the same windows: choosing another window here does not change the one in your terminal
-        terminals["byobu"] = "exec tmux new-session -t \"$(tmux list-sessions -F '#{session_attached} #S' | sort -rn | head -1 | cut -d' ' -f2-)\" \\; set-option destroy-unattached on"
+    view: dict[str, str] = {}
+    if a.byobu:      # the session that was used last; everybody who connects sees and controls the same window
+        session = "$({ tmux list-clients -F '#{client_activity} #{session_id}'; tmux list-sessions -F '0 #{session_id}'; } | sort -rn | head -1 | cut -d' ' -f2)"
+        terminals["byobu"] = f'exec tmux attach-session -t "{session}"'
+        if a.view_login:
+            view["byobu"] = f'exec tmux attach-session -r -t "{session}"'       # read-only, and without influence on the size
     try:
         apps = {} if a.byobu and not (a.apps or a.windows) else load_apps(a.apps)
         if a.windows:
@@ -455,7 +595,7 @@ def main(argv: list[str] | None = None) -> None:
         ap.error(str(e))
     if not apps and not terminals:
         ap.error("the list has no [apps]")
-    _run(AppsServer(apps, terminals, host=a.host, port=a.port), a.open)
+    _start(ap, a.open, AppsServer, apps, terminals, view=view, **options)
 
 
 if __name__ == "__main__":
