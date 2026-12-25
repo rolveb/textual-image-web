@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.3.0] - 2026-12-25
 
 ### Added
-- `textual-image-web`: several apps on one page (`AppsServer`), any terminal program (`TerminalService`), the running byobu (`--byobu`),
+- `textual-image-web`: several apps on one page (`AppsServer`), any terminal program (`TerminalService`), the running byobu (`--byobu`, alone on the page),
   from the list that sixel-term uses too
 - `FastImageWidget`, `FigureWidget`, IPython support, `SixelCapture` (0.2.0, not published before)
 

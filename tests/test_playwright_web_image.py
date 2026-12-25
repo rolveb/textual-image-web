@@ -37,12 +37,14 @@ def _find_free_port() -> int:
         return s.getsockname()[1]
 
 
-def _run_server(port: int, app_path: str, several: bool = False) -> None:
+def _run_server(port: int, app_path: str, several: bool | None = False) -> None:
     """Run the server in a subprocess."""
     from textual_image_web.serve import AppsServer, ImageServer
     image = f"{sys.executable} {app_path}"
     if several:
         server = AppsServer({"image": image}, {"shell": "PS1='prompt> ' exec sh"}, port=port)
+    elif several is None:
+        server = AppsServer({}, {"keys": "stty raw -echo; echo ready-for-keys; exec cat -v"}, port=port)
     else:
         server = ImageServer(image, host="localhost", port=port, title="Test Image App")
     server._secret = "test"
@@ -61,7 +63,7 @@ def _wait_for_server(port: int, timeout: float = 15.0) -> bool:
     return False
 
 
-def _serve(several: bool):
+def _serve(several: bool | None):
     port = _find_free_port()
     proc = multiprocessing.Process(target=_run_server, args=(port, str(_TEST_APP), several), daemon=True)
     proc.start()
@@ -85,6 +87,12 @@ def server_port():
 def apps_port():
     """An app with an image and a terminal program on one page."""
     yield from _serve(True)
+
+
+@pytest.fixture(scope="module")
+def terminal_port():
+    """One terminal program."""
+    yield from _serve(None)
 
 
 @pytest.mark.playwright
@@ -215,4 +223,27 @@ class TestWebImageOverlay:
             page.keyboard.press("F3")
             page.wait_for_selector("iframe.on[title=shell]")
             assert page.locator("iframe").count() == 2 and shell.evaluate("window._tiwWebSocket.readyState") == 1
+            browser.close()
+
+    def test_single_terminal_gets_all_keys(self, terminal_port):
+        """No bar, keyboard at once, and F3 / F4 reach the program (byobu)."""
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, channel=_CHANNEL)
+            page = browser.new_page()
+            received = []
+            page.on("websocket", lambda ws: ws.on("framereceived", lambda f: received.append(f if isinstance(f, bytes) else b"")))
+            page.goto(f"http://localhost:{terminal_port}/login#test")
+            page.wait_for_selector("body.-first-byte", timeout=10_000)
+            page.wait_for_function("document.activeElement.className.includes('xterm-helper-textarea')")
+            page.wait_for_timeout(300)
+            page.keyboard.press("F3")
+            page.keyboard.press("F4")
+            f11 = "k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key: 'F11', keyCode: 122, bubbles: true, cancelable: true, shiftKey: k}))"
+            assert page.evaluate(f11, False) is True       # not cancelled: the browser goes full screen
+            assert page.evaluate(f11, True) is False       # Shift+F11 belongs to byobu
+            page.wait_for_timeout(700)
+            assert page.locator("iframe, nav").count() == 0
+            assert b"^[OR^[OS^[[23;2~" in b"".join(received)
             browser.close()

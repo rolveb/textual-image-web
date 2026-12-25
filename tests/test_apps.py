@@ -68,6 +68,13 @@ async def test_pages_and_unknown_names():
 
 
 @pytest.mark.asyncio
+async def test_a_single_window_has_no_bar():
+    async with running(AppsServer({}, {"byobu": "echo 1"})) as c:
+        page = await (await c.get("/")).text()
+        assert "/ws/byobu" in page and "tablist" not in page and "<iframe" not in page
+
+
+@pytest.mark.asyncio
 async def test_websocket_starts_the_named_app(tmp_path):
     app = tmp_path / "a.py"
     app.write_text("from textual.app import App\nfrom textual.widgets import Label\nclass A(App):\n    def compose(self): yield Label('hello from two')\nA().run()\n")

@@ -384,13 +384,18 @@ class AppsServer(ImageServer):
         app.router.add_get("/ws/{name}", self.handle_websocket, name="app-websocket")   # textual.js adds "?width=..." to the address
         return app
 
-    async def handle_index(self, request: web.Request) -> web.Response:  # type: ignore[override]
+    async def handle_index(self, request: web.Request) -> web.Response:
+        if len(self.names) == 1:                    # no bar around a single window: byobu has its own, and gets F3 / F4 itself
+            return await self._app_page(request, self.names[0])
         return aiohttp_jinja2.render_template("apps_index.html", request, {"title": self.title, "names": self.names})
 
     async def handle_app(self, request: web.Request) -> web.Response:
         name = request.match_info["name"]
         if name not in self.names:
             raise web.HTTPNotFound(text="No such app")
+        return await self._app_page(request, name)
+
+    async def _app_page(self, request: web.Request, name: str) -> web.Response:
         context = await self._app_context(request)
         context["application"] = {"name": name}
         context["app_websocket_url"] += "/" + quote(name, safe="")
@@ -425,7 +430,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("command", nargs="*", help="one app, e.g. 'python my_app.py'; without it: all apps of the list")
     ap.add_argument("--apps", metavar="FILE", help=f"the list of apps (default {default_file()})")
     ap.add_argument("--windows", action="store_true", help="also the terminal programs of the list ([windows])")
-    ap.add_argument("--byobu", action="store_true", help="also the byobu or tmux session that is running, as the first window")
+    ap.add_argument("--byobu", action="store_true", help="the byobu or tmux session that is running; alone unless --windows or --apps is given")
     ap.add_argument("--open", action="store_true", help="open the page in your browser")
     ap.add_argument("--host", default="localhost")
     ap.add_argument("--port", type=int, default=8000)
@@ -439,7 +444,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.byobu:      # a second view of the same windows: choosing another window here does not change the one in your terminal
         terminals["byobu"] = "exec tmux new-session -t \"$(tmux list-sessions -F '#{session_attached} #S' | sort -rn | head -1 | cut -d' ' -f2-)\" \\; set-option destroy-unattached on"
     try:
-        apps = load_apps(a.apps)
+        apps = {} if a.byobu and not (a.apps or a.windows) else load_apps(a.apps)
         if a.windows:
             terminals.update(load_apps(a.apps, "windows"))
     except OSError as e:

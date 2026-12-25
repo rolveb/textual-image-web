@@ -393,6 +393,22 @@
     })();
     </script>
 
+    <!-- F11 is the browser's full screen: keep it from the terminal, which would swallow it. Shift / Alt / Ctrl + F11 still go there. -->
+    <script>
+      for (const type of ["keydown", "keyup"]) window.addEventListener(type, (e) => {
+        if (e.key === "F11" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) e.stopImmediatePropagation();
+      }, true);
+    </script>
+
+    <!-- Alone on the page: the terminal gets the keyboard, as soon as it is there -->
+    <script>
+      if (window.parent === window) (function keyboard(tries) {
+        const field = document.querySelector(".xterm-helper-textarea");
+        if (field) field.focus();
+        if (tries && document.activeElement !== field) setTimeout(keyboard, 100, tries - 1);
+      })(100);
+    </script>
+
     <!-- One of several apps (AppsServer): F3 / F4 belong to the page around this one -->
     <script>
       if (window.parent !== window) window.addEventListener("keydown", (e) => {

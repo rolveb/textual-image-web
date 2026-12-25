@@ -54,10 +54,10 @@ widget = FastImageWidget(Image.open("photo.png"), id="my-image")      # encodes 
 ```bash
 textual-image-web 'python my_app.py'      # one app
 textual-image-web                         # all apps of ~/.config/sixel-term/apps.toml on one page
-textual-image-web --byobu --windows       # also the running byobu/tmux session, and the terminal programs of the list
+textual-image-web --byobu                 # the running byobu/tmux session, alone on the page: its windows are the windows
 ```
 
-Open the address it prints. F3 / F4 = previous / next window, as in byobu. An app starts when you first look at it and keeps running
+Open the address it prints. Several apps: a bar with their names, F3 / F4 = previous / next. An app starts when you first look at it and keeps running
 while you look at another one. The list:
 
 ```toml
@@ -68,7 +68,7 @@ files = "yazi ~"
 wind = "python ~/apps/wind.py"
 ```
 
-Terminal programs show no images in the browser. `--byobu` is a second view of the same windows: choosing a window there does not change
+Terminal programs show no images in the browser. `--windows` adds the terminal programs of the list. `--byobu` is a second view of the same windows: choosing a window there does not change
 your terminal, but the size of a window follows the view that was used last.
 
 ### IPython shell with inline images
