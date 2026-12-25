@@ -11,7 +11,7 @@ from textual_image_web.conversion import to_pil_image, pil_to_base64, resize_for
 
 def test_import():
     """Test that package can be imported."""
-    assert textual_image_web.__version__ == "0.1.0"
+    assert textual_image_web.__version__ == "0.3.0"
 
 
 def test_detect_terminal_capabilities():

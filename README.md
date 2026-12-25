@@ -1,144 +1,180 @@
 # textual-image-web
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-green.svg)](https://github.com/rolveb/textual-image-web)
+[![Tests: 59 passed](https://img.shields.io/badge/tests-59%20passed-brightgreen.svg)]()
+[![Coverage: 37%](https://img.shields.io/badge/coverage-37%25-orange.svg)]()
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
 
-Web-based image rendering support for [Textual](https://github.com/Textualize/textual) applications.
+Image rendering for [Textual](https://github.com/Textualize/textual) apps — in terminals **and** browsers.
 
-## Features
+## What it does
 
-- 🖼️ **Web-based image rendering** in Textual applications
-- 🌐 **Browser compatibility** for environments without terminal graphics protocol support
-- 🔄 **Automatic fallback** from terminal graphics to web rendering
-- ⚡ **Base64 data URI** encoding for efficient image delivery
-- 🎨 **Custom CSS/JS** injection for enhanced image controls
-- 🔍 **Zoom and pan controls** (planned)
-- 📱 **Responsive design** adapting to terminal and browser viewports
+| Mode | How images render |
+|------|------------------|
+| **Terminal** (sixel) | PIL image -> img2sixel -> sixel escape sequences (~36ms) |
+| **Browser** (textual-serve) | PIL image -> base64 PNG -> WebSocket -> `<img>` overlay on xterm.js |
+| **IPython** | PIL/matplotlib -> inline PNG or sixel, with `plt.ion()` auto-redraw |
 
 ## Installation
 
 ```bash
 pip install textual-image-web
+# For sixel support in terminal:
+sudo apt install libsixel-bin   # or: brew install libsixel
 ```
 
-### Development Installation
+## Quick start
 
-```bash
-git clone https://github.com/rolveb/textual-image-web.git
-cd textual-image-web
-pip install -e ".[dev]"
-```
-
-## Quick Start
+### Textual app with images
 
 ```python
 from textual.app import App
 from textual_image_web import WebImageWidget
 
-class ImageApp(App):
+class MyApp(App):
     def compose(self):
-        yield WebImageWidget("path/to/image.png")
+        yield WebImageWidget("photo.png")
 
-if __name__ == "__main__":
-    app = ImageApp()
-    app.run()
+MyApp().run()
 ```
 
-## Use Cases
+### Fast sixel widget
 
-### When Terminal Graphics Aren't Available
+```python
+from textual_image_web import FastImageWidget
+from PIL import Image
 
-Many modern terminals support graphics protocols (Kitty, iTerm2, WezTerm), but when you need to share your Textual app via:
-- **Web browsers** (via textual-web)
-- **SSH sessions** without graphics support
-- **CI/CD pipelines** for visual testing
-- **Remote terminals** with limited capabilities
+widget = FastImageWidget(Image.open("photo.png"), id="my-image")      # encodes with the program img2sixel
+```
 
-This package automatically detects the environment and uses web-based rendering when needed.
+### In the browser
+
+```bash
+textual-image-web 'python my_app.py'      # one app
+textual-image-web                         # all apps of ~/.config/sixel-term/apps.toml on one page
+textual-image-web --byobu --windows       # also the running byobu/tmux session, and the terminal programs of the list
+```
+
+Open the address it prints. F3 / F4 = previous / next window, as in byobu. An app starts when you first look at it and keeps running
+while you look at another one. The list:
+
+```toml
+[windows]                          # terminal programs
+files = "yazi ~"
+
+[apps]                             # Textual apps, with images
+wind = "python ~/apps/wind.py"
+```
+
+Terminal programs show no images in the browser. `--byobu` is a second view of the same windows: choosing a window there does not change
+your terminal, but the size of a window follows the view that was used last.
+
+### IPython shell with inline images
+
+```bash
+python -m textual_image_web.shell
+```
+
+```python
+# In the shell:
+import matplotlib.pyplot as plt
+plt.plot([1, 2, 3], [1, 4, 9])
+plt.show()        # renders inline (sixel in terminal, PNG in Jupyter)
+
+plt.ion()          # interactive mode: auto-redraws on every command
+plt.title("hi")   # figure updates automatically
+```
+
+### Python shell in the browser
+
+```bash
+python -m textual_image_web.shell --web --port 8080
+```
 
 ## Architecture
 
 ```
-textual-image-web/
-├── Terminal Detection → Graphics Protocol Available?
-│   ├── Yes → Use textual-image (Kitty/Sixel)
-│   └── No  → Use web rendering (Base64 + HTML)
-└── Web Mode Enhancements
-    ├── Base64 data URI encoding
-    ├── Custom CSS for layout
-    └── JavaScript controls (optional)
+Terminal mode:   PIL image -> BMP -> img2sixel -> sixel escape sequences
+
+Web mode:        PIL image -> base64 PNG -> driver.write_meta()
+                 -> WebSocket -> browser JS -> <img> overlay on canvas
+                 (no sixel encoding at all)
+
+IPython mode:    PIL/matplotlib -> inline PNG via IPython display system
+                 or sixel via img2sixel (auto-detected)
 ```
+
+## Components
+
+| Module | Purpose |
+|--------|---------|
+| `widget.py` | `WebImageWidget` — auto-detects terminal vs web, renders accordingly |
+| `fast_widget.py` | `FastImageWidget` — sixel widget using img2sixel |
+| `fast_sixel.py` | `encode_sixel()` — BMP-to-sixel pipeline via img2sixel subprocess |
+| `serve.py` | `ImageServer`, `AppsServer`, `TerminalService` — one or more apps in the browser, with login |
+| `apps.py` | the list of apps shared with sixel-term |
+| `ipython.py` | IPython extension: custom mpl backend, `plt.ion()` support |
+| `shell.py` | CLI launcher with package listing and file import/export |
+| `sixel_capture.py` | `SixelCapture` — extract and validate sixel from byte streams (testing) |
+| `detection.py` | Terminal capability detection (kitty, sixel, iterm2, web) |
+| `conversion.py` | PIL/numpy/matplotlib/path -> PIL Image conversion utilities |
+
+## Testing
+
+```bash
+# Unit tests
+pytest tests/ --ignore=tests/test_playwright_web_image.py
+
+# In a browser (playwright install chromium, or PLAYWRIGHT_CHANNEL=chrome for the installed Chrome)
+pytest tests/test_playwright_web_image.py
+
+# All tests
+pytest tests/
+```
+
+## Security
+
+Whoever reaches a window can type into it. For a terminal that means: run any command as you. Therefore:
+
+- only this computer can connect, and every browser needs the login address that is printed at each start;
+- WebSockets are accepted from the server's own page only, requests under its own name only; other sites cannot frame the page;
+- the browser sends the name of an app, never a command; dropping a file does something only in the Python shell of this package.
+
+From another computer: `ssh -L 8000:localhost:8000 HOST`, then open the printed address there. Do not open the port to a network: the
+server speaks plain http. Behind a reverse proxy with https, use `AppsServer(..., public_url="https://...", allow_network=True)`.
+
+Known limits: other users of the same computer cannot get in without the address, but it stands in the terminal and in the system log of
+the service. Cookies are shared between the ports of `localhost`, so another web server you run on this computer receives the login
+cookie too. `web_server.py` (the image upload page) has no login; it listens on this computer only.
 
 ## Requirements
 
-- Python 3.8+
+- Python 3.11+, Linux or macOS
 - textual >= 0.40.0
-- textual-image >= 0.7.0  (LGPL-3.0)
 - pillow >= 9.0.0
-- rich >= 13.0.0
+- textual-serve >= 1.0.0
+- textual-image >= 0.7.0 (optional, for terminal graphics fallback)
+- img2sixel (optional, for fast sixel rendering)
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).
 
-**Important:** This package depends on `textual-image` which is licensed under LGPL-3.0. See [LICENSE_SUMMARY.md](LICENSE_SUMMARY.md) for full details and [NOTICE](NOTICE) for third-party attributions.
+### Note on textual-image dependency
 
-## Contributing
+This package optionally depends on [`textual-image`](https://github.com/lnqs/textual-image)
+(LGPL-3.0, by Simon Hayessen) for terminal graphics fallback. When installed,
+`WebImageWidget` can instantiate textual-image's `Image` widget to render via
+Kitty/Sixel/iTerm2 protocols. This is runtime library usage (linking), not
+copied code — your application's license is unaffected.
 
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-### Development Setup
-
-```bash
-# Clone the repository
-git clone https://github.com/rolveb/textual-image-web.git
-cd textual-image-web
-
-# Install with development dependencies
-pip install -e ".[dev]"
-
-# Run tests
-pytest
-
-# Run linting
-ruff check .
-
-# Format code
-black .
-```
+All code in this repository is original MIT-licensed work. The `FastImageWidget`
+and sixel pipeline use `img2sixel` (libsixel, MIT) directly and contain no code
+from textual-image. If you do not install textual-image, the package works fully
+via its own sixel and web overlay backends.
 
 ## Credits
 
-See [CREDITS.md](CREDITS.md) for full attribution to all contributors and dependencies.
-
-**Created by:** Rolv Erlend Bredesen ([@rolveb](https://github.com/rolveb))  
-**AI Assistant:** Claude Sonnet (Anthropic)
-
-### Special Thanks
-
-- **Textual** by Will McGugan and the Textualize team
-- **textual-image** by Simon Hayessen (@lnqs)
-- The Python community
-
-## Roadmap
-
-- [ ] Enhanced zoom and pan controls
-- [ ] Image caching for performance
-- [ ] Multiple image format support
-- [ ] Animation support (GIF, APNG)
-- [ ] Lazy loading for large images
-- [ ] Keyboard shortcuts customization
-- [ ] Touch gesture support (mobile browsers)
-
-## Support
-
-- **Issues:** [GitHub Issues](https://github.com/rolveb/textual-image-web/issues)
-- **Discussions:** [GitHub Discussions](https://github.com/rolveb/textual-image-web/discussions)
-
-## Changelog
-
-See [CHANGELOG.md](CHANGELOG.md) for version history and updates.
-
----
-
-**Made with ❤️ for the Textual community**
+Created by Rolv Erlend Bredesen.

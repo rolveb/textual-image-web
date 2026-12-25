@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-25
+
+### Added
+- `textual-image-web`: several apps on one page (`AppsServer`), any terminal program (`TerminalService`), the running byobu (`--byobu`),
+  from the list that sixel-term uses too
+- `FastImageWidget`, `FigureWidget`, IPython support, `SixelCapture` (0.2.0, not published before)
+
+### Fixed
+- images in foot, kitty, Ghostty and inside tmux/byobu; no coloured strip below images in tmux
+- the image in the browser goes away and comes back with its tab
+- textual-image is loaded before the app starts (it could hang); no temporary files
+
+### Security
+- login for every page and WebSocket; Host and Origin checks; no framing; no directory listing; limit for open windows
+- the server refuses to listen on the network unless told so; the image upload page listens on this computer only, without CORS
+- a file dropped on the page is no longer typed into programs other than the Python shell
+- the service worker, which stored pages in the browser, is gone
+
 ### Added
 - Initial project structure
 - MIT License with LGPL-3.0 dependency notice

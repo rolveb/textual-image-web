@@ -4,6 +4,7 @@ Detects which image rendering protocols are supported by the current terminal.
 """
 
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Optional
@@ -51,6 +52,16 @@ class TerminalCapabilities:
             return None
 
 
+def _tmux_shows_sixel() -> bool:
+    """True if this tmux was built with sixel support and the attached terminal has the sixel feature."""
+    try:
+        out = subprocess.run(["tmux", "display-message", "-p", "#{sixel_support} #{client_termfeatures}"],
+                             capture_output=True, text=True, timeout=2).stdout.split(None, 1)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return len(out) == 2 and out[0] == "1" and "sixel" in out[1].strip().split(",")
+
+
 def detect_terminal_capabilities() -> TerminalCapabilities:
     """Detect current terminal capabilities for image rendering.
     
@@ -92,6 +103,15 @@ def detect_terminal_capabilities() -> TerminalCapabilities:
     elif "mlterm" in term:
         caps.supports_sixel = True
     
+    # tmux/byobu hides the outer terminal: ask tmux whether it passes sixel images on
+    if os.environ.get("TMUX"):
+        caps.supports_kitty = caps.supports_iterm2 = False
+        caps.supports_sixel = _tmux_shows_sixel()
+    elif term.startswith("foot"):
+        caps.supports_sixel = True
+    elif term == "xterm-kitty" or "ghostty" in (term + term_program):
+        caps.supports_kitty = True
+
     # Environment variable overrides for testing
     if os.environ.get("FORCE_SIXEL") == "1":
         caps.supports_sixel = True

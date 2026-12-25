@@ -21,8 +21,10 @@ import uvicorn
 
 from .conversion import pil_to_base64, resize_for_display
 
+MAX_UPLOAD = 50 * 1024 * 1024
 
-def create_image_viewer_app(title: str = "Textual Image Web Viewer", allow_cors: bool = True) -> FastAPI:
+
+def create_image_viewer_app(title: str = "Textual Image Web Viewer", allow_cors: bool = False) -> FastAPI:
     """Create a FastAPI sub-application for image viewing.
 
     Returns a FastAPI app with:
@@ -38,9 +40,9 @@ def create_image_viewer_app(title: str = "Textual Image Web Viewer", allow_cors:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=["*"],
-            allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_credentials=False,  # No credentials with wildcard origin
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type"],
         )
 
     app.state.current_image: Optional[Image.Image] = None
@@ -53,7 +55,9 @@ def create_image_viewer_app(title: str = "Textual Image Web Viewer", allow_cors:
     @app.post("/upload")
     async def upload_image(file: UploadFile = File(...)):
         try:
-            data = await file.read()
+            data = await file.read(MAX_UPLOAD + 1)
+            if len(data) > MAX_UPLOAD:
+                raise ValueError("file is larger than 50 MB")
             img = Image.open(io.BytesIO(data))
             img = resize_for_display(img, 1200, 800)
             data_uri = pil_to_base64(img)
@@ -72,6 +76,8 @@ def create_image_viewer_app(title: str = "Textual Image Web Viewer", allow_cors:
     @app.post("/upload/binary")
     async def upload_binary(file: bytes = File(...)):
         try:
+            if len(file) > MAX_UPLOAD:
+                raise ValueError("file is larger than 50 MB")
             img = Image.open(io.BytesIO(file))
             img = resize_for_display(img, 1200, 800)
             data_uri = pil_to_base64(img)
@@ -105,7 +111,7 @@ def create_image_viewer_app(title: str = "Textual Image Web Viewer", allow_cors:
     return app
 
 
-def serve_standalone(host: str = "0.0.0.0", port: int = 8000) -> None:
+def serve_standalone(host: str = "127.0.0.1", port: int = 8000) -> None:
     """Run as a standalone server."""
     uvicorn.run(create_image_viewer_app(), host=host, port=port)
 

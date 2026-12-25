@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0c181f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/image-web/manifest.json" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/image-web/icon-192.png" />
+    <link rel="apple-touch-icon" href="/image-web/icon-192.png" />
+    <link rel="stylesheet" href="{{ config.static.url }}css/xterm.css" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css?family=Roboto%20Mono"
+    />
+    <script src="{{ config.static.url }}js/textual.js"></script>
+    <style>
+      body {
+        background: #0c181f;
+      }
+
+      .dialog-container {
+        position: absolute;
+        width: 100vw;
+        height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 10;
+        box-shadow: var(--shadow-elevation-high);
+      }
+      .shade {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        background: #0c181f;
+        background-image: url("{{ config.static.url }}images/background.png");
+      }
+      .intro {
+        width: 640px;
+        height: 240px;
+        font-size: 16px;
+        z-index: 20;
+        font-family: "Roboto Mono", menlo, monospace;
+        text-align: center;
+        opacity: 1;
+        color: rgba(255, 255, 255, 0.95);
+        background-color: #12232d;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin: 32px;
+      }
+
+      body.-first-byte .intro-dialog,
+      body.-first-byte .intro-dialog .shade {
+        opacity: 0;
+        transition: opacity 0.3s ease-out;
+        display: none;
+      }
+
+      body .textual-terminal {
+        opacity: 0;
+        transition: opacity 0.3s ease-out;
+      }
+
+      body.-first-byte .textual-terminal {
+        opacity: 1;
+        transition: opacity 0.3s ease-out;
+      }
+
+      .intro svg {
+        padding-right: 16px;
+      }
+
+      body Button {
+        padding: 16px 32px;
+        background-color: #5e0ba7;
+        color: rgba(255, 255, 255, 0.95);
+        border: none;
+        font-family: "Roboto Mono", menlo, monospace;
+        margin: 16px;
+        display: block;
+      }
+
+      Button:hover {
+        background: #ac5af4;
+        cursor: pointer;
+      }
+
+      .closed-dialog {
+        opacity: 0;
+        display: none;
+      }
+
+      body.-closed .closed-dialog {
+        opacity: 1;
+        display: flex;
+      }
+
+      #start {
+        display: none;
+      }
+
+      #start.-delay {
+        display: flex;
+      }
+
+      /* ── Image overlay ─────────────────────────────────── */
+      .textual-image-overlay {
+        position: absolute;
+        pointer-events: none;
+        z-index: 5;
+        image-rendering: auto;
+        transition: opacity 0.15s ease-out;
+      }
+    </style>
+    <script>
+      function getStartUrl() {
+        const url = new URL(window.location.href);
+        const params = new URLSearchParams(url.search);
+        params.delete("delay");
+        return url.pathname + "?" + params.toString();
+      }
+      async function refresh() {
+        const ping_url = document.body.dataset.pingurl;
+        if (ping_url) {
+          await fetch(ping_url, {
+            method: "GET",
+            mode: "no-cors",
+          });
+        }
+        window.location.href = getStartUrl();
+      }
+    </script>
+  </head>
+  <body data-pingurl="{{ ping_url|e }}" data-file-import="{{ file_import|default('no')|e }}">
+    <div class="dialog-container intro-dialog">
+      <div class="shade"></div>
+      <div class="intro">
+        <svg
+          width="32px"
+          viewBox="0 0 2933 2261"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            fill-rule="evenodd"
+            clip-rule="evenodd"
+            d="M2927.81 0H1677.1L1312.35 205.173H306.689L0.359375 434.921L204.029 893.177H735.972L644.784 2261H1060.36L1441.72 1974.97L2073.92 688.003H2334.4L2717.9 472.286L2927.81 0ZM1245.82 410.347L1276.32 277.656H330.85L153.929 410.347H1245.82ZM1229.16 482.83H100.972L251.134 820.694H813.449L722.26 2188.52H837.043L1229.16 482.83ZM1350.7 277.656L911.417 2188.52H1023.87L1662.19 615.52H2301.36L2451.52 277.656H1350.7ZM1460.19 205.173H2497.79L2733.69 72.4829H1696.09L1460.19 205.173Z"
+            fill="#ffffff"
+          />
+        </svg>
+        <div>{{ (application.name or 'Textual Application')|e }}</div>
+        <button type="button" onClick="refresh()" id="start">Start</button>
+      </div>
+    </div>
+
+    <div class="dialog-container closed-dialog">
+      <div class="shade"></div>
+      <div class="intro">
+        <div class="message">Session ended.</div>
+        <button type="button" onClick="refresh()">Restart</button>
+      </div>
+    </div>
+
+    <div
+      id="terminal"
+      class="textual-terminal"
+      data-session-websocket-url="{{ app_websocket_url|e }}"
+      data-font-size="{{ font_size }}"
+    ></div>
+
+    <!-- Image overlay handler for textual-image-web -->
+    <script>
+    (function() {
+      "use strict";
+
+      // Map of image overlay elements by widget ID
+      const overlays = new Map();
+
+      // Find the terminal container to position overlays relative to it
+      function getTerminalEl() {
+        return document.getElementById("terminal");
+      }
+
+      // Get the xterm.js screen element (the canvas container)
+      function getScreenEl() {
+        const term = getTerminalEl();
+        if (!term) return null;
+        return term.querySelector(".xterm-screen") || term;
+      }
+
+      /**
+       * Show or update an image overlay.
+       *
+       * @param {Object} data - Image data from the server
+       * @param {string} data.id - Widget ID
+       * @param {string} data.src - data:image/png;base64,... URI
+       * @param {number} data.x - Left position (px)
+       * @param {number} data.y - Top position (px)
+       * @param {number} data.width - Width (px)
+       * @param {number} data.height - Height (px)
+       */
+      function showImage(data) {
+        const screen = getScreenEl();
+        if (!screen) return;
+
+        // Validate required fields and types
+        if (!data.id || typeof data.src !== "string") return;
+        if (!data.src.startsWith("data:image/")) return;
+
+        // Clamp dimensions to sane bounds (0..10000px)
+        const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+        const x = clamp(data.x, 0, 10000);
+        const y = clamp(data.y, 0, 10000);
+        const w = clamp(data.width, 1, 10000);
+        const h = clamp(data.height, 1, 10000);
+
+        // Ensure screen is positioned for absolute children
+        if (getComputedStyle(screen).position === "static") {
+          screen.style.position = "relative";
+        }
+
+        let img = overlays.get(data.id);
+        if (!img) {
+          img = document.createElement("img");
+          img.className = "textual-image-overlay";
+          img.dataset.widgetId = data.id;
+          img.draggable = false;
+          screen.appendChild(img);
+          overlays.set(data.id, img);
+        }
+
+        img.src = data.src;
+        img.style.left = x + "px";
+        img.style.top = y + "px";
+        img.style.width = w + "px";
+        img.style.height = h + "px";
+        img.style.opacity = "1";
+      }
+
+      /**
+       * Hide and remove an image overlay.
+       *
+       * @param {Object} data - Hide data from the server
+       * @param {string} data.id - Widget ID to hide
+       */
+      function hideImage(data) {
+        const img = overlays.get(data.id);
+        if (img) {
+          img.style.opacity = "0";
+          setTimeout(() => {
+            img.remove();
+            overlays.delete(data.id);
+          }, 200);
+        }
+      }
+
+      // ── File import/export via drag-drop and download ──────────
+
+      /**
+       * Handle file export: save data URI or text to user's disk.
+       * Triggered by ["export_file", {name, data, mime_type}] message.
+       */
+      function exportFile(data) {
+        if (!data.data) return;
+        let blob;
+        try {
+          blob = typeof data.data === "string" && data.data.startsWith("data:")
+            ? dataURItoBlob(data.data)
+            : new Blob([data.data], { type: data.mime_type || "text/plain" });
+        } catch (e) {
+          console.warn("Export failed:", e);
+          return;
+        }
+
+        // Sanitize filename: strip path components, default to "export"
+        const rawName = String(data.name || "export");
+        const safeName = rawName.split(/[\\/]/).pop().replace(/[^a-zA-Z0-9._-]/g, "_") || "export";
+
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = safeName;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }
+
+      function dataURItoBlob(uri) {
+        const [header, b64] = uri.split(",");
+        const mime = header.match(/:(.*?);/)[1];
+        const bytes = atob(b64);
+        const arr = new Uint8Array(bytes.length);
+        for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
+        return new Blob([arr], { type: mime });
+      }
+
+      /**
+       * File import via drag-and-drop onto the terminal.
+       * Sends file content as base64 to the Python side via stdin.
+       * The Python side decodes it via a magic command or callback.
+       */
+      function setupFileImport() {
+        const term = getTerminalEl();
+        if (!term) return;
+        // The import types a Python command. Only the Python shell of this package understands it; anywhere else it would be typed
+        // into whatever runs there, for example a command line.
+        if (document.body.dataset.fileImport !== "yes") {
+          for (const t of ["dragover", "drop"]) window.addEventListener(t, (e) => e.preventDefault());
+          return;
+        }
+
+        // Visual feedback
+        term.addEventListener("dragover", (e) => {
+          e.preventDefault();
+          term.style.outline = "2px dashed #ac5af4";
+        });
+        term.addEventListener("dragleave", () => {
+          term.style.outline = "";
+        });
+
+        term.addEventListener("drop", (e) => {
+          e.preventDefault();
+          term.style.outline = "";
+
+          const files = e.dataTransfer.files;
+          if (!files.length) return;
+
+          for (const file of files) {
+            // Validate file size (50MB limit, matching Python side)
+            if (file.size > 50 * 1024 * 1024) {
+              console.warn("File too large (max 50MB):", file.name);
+              continue;
+            }
+            // Sanitize filename: only keep alphanumeric, dots, hyphens, underscores
+            const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+            if (!safeName || safeName.startsWith(".")) continue;
+
+            const reader = new FileReader();
+            reader.onload = () => {
+              const b64 = reader.result.split(",")[1];
+              // Use JSON-safe encoding to prevent injection
+              const payload = JSON.stringify([safeName, b64]);
+              const cmd = `__tiw_import__(*__import__("json").loads(${
+                JSON.stringify(payload)
+              }))\n`;
+
+              if (window._tiwWebSocket && window._tiwWebSocket.readyState === 1) {
+                window._tiwWebSocket.send(JSON.stringify(["stdin", cmd]));
+              }
+            };
+            reader.readAsDataURL(file);
+          }
+        });
+      }
+
+      // Extend WebSocket patch to also capture reference and handle export
+      const _origWS2 = window.WebSocket;
+      window.WebSocket = function(url, protocols) {
+        const ws = protocols
+          ? new _origWS2(url, protocols)
+          : new _origWS2(url);
+
+        // Store reference for file import
+        window._tiwWebSocket = ws;
+
+        ws.addEventListener("message", function(event) {
+          if (typeof event.data === "string") {
+            try {
+              const msg = JSON.parse(event.data);
+              if (Array.isArray(msg)) {
+                if (msg[0] === "show_image") showImage(msg[1]);
+                else if (msg[0] === "hide_image") hideImage(msg[1]);
+                else if (msg[0] === "export_file") exportFile(msg[1]);
+              }
+            } catch (e) {}
+          }
+        });
+
+        return ws;
+      };
+      window.WebSocket.CONNECTING = _origWS2.CONNECTING;
+      window.WebSocket.OPEN = _origWS2.OPEN;
+      window.WebSocket.CLOSING = _origWS2.CLOSING;
+      window.WebSocket.CLOSED = _origWS2.CLOSED;
+      window.WebSocket.prototype = _origWS2.prototype;
+
+      // Set up file import when DOM is ready
+      document.addEventListener("DOMContentLoaded", setupFileImport);
+      // Also try after a delay (terminal may not be ready immediately)
+      setTimeout(setupFileImport, 2000);
+    })();
+    </script>
+
+    <!-- One of several apps (AppsServer): F3 / F4 belong to the page around this one -->
+    <script>
+      if (window.parent !== window) window.addEventListener("keydown", (e) => {
+        if (e.key !== "F3" && e.key !== "F4") return;
+        e.preventDefault(); e.stopImmediatePropagation();
+        window.parent.postMessage({ windowKey: e.key }, location.origin);
+      }, true);
+    </script>
+
+  </body>
+</html>
